@@ -1,6 +1,12 @@
 //! In-memory seasonal adjustment, residual seasonality and vintage analysis.
 pub use x13::{self, Adjustment, Frequency, Period, Series};
 use x13::{RegArimaSpec, Spec, regarima::*, x11};
+mod input;
+pub use input::*;
+mod inference;
+pub use inference::*;
+mod stl;
+pub use stl::*;
 mod holiday;
 pub use holiday::*;
 mod stability;
@@ -19,27 +25,37 @@ pub enum Method {
 #[derive(Clone, Debug)]
 pub struct Plan {
     pub method: Method,
+    pub airline: bool,
     pub trading_days: bool,
     pub easter_days: Option<u8>,
     pub holidays: Vec<Holiday>,
+    pub automatic_holidays: Vec<Kind>,
 }
 impl Plan {
     pub fn new(method: Method) -> Self {
         Self {
             method,
+            airline: false,
             trading_days: true,
             easter_days: Some(8),
             holidays: vec![],
+            automatic_holidays: vec![],
         }
     }
     pub fn fit(&self, series: Series<'_>) -> Result<Adjustment> {
-        if series.is_empty() || series.values().iter().any(|v| !v.is_finite()) {
-            return Err("expected a nonempty series of finite observations".into());
+        if !series.values().iter().any(|v| v.is_finite())
+            || series.values().iter().any(|v| v.is_infinite())
+        {
+            return Err("need observed data without infinities".into());
         }
         series.periods()?;
-        let mut reg = RegArimaSpec::automatic_model()
-            .with_transform(TransformSelection::automatic())
-            .with_outliers(OutlierSpec::new().with_types(OutlierTypes::ALL));
+        let mut reg = if self.airline {
+            RegArimaSpec::new(x13::ArimaModel::airline())
+        } else {
+            RegArimaSpec::automatic_model()
+        }
+        .with_transform(TransformSelection::automatic())
+        .with_outliers(OutlierSpec::new().with_types(OutlierTypes::ALL));
         let mut cal = CalendarSpec::new();
         if self.trading_days {
             cal = cal.with_basis(CalendarBasis::FlowTradingDay(FlowTradingDay::new(
@@ -56,14 +72,49 @@ impl Plan {
             Method::X11 => 1,
             Method::Seats => 3,
         };
+        reg = reg.with_forecast(ForecastSpec::new(
+            ForecastHorizon::Periods(
+                u16::from(years) * u16::from(series.frequency().periods_per_year()),
+            ),
+            0,
+        )?);
         let mut cols = Vec::new();
-        for (i, h) in self.holidays.iter().enumerate() {
-            if self.holidays[..i].iter().any(|other| other.kind == h.kind) {
+        let last = series.start().shift(i64::try_from(series.len())? - 1)?;
+        let end = last
+            .year()
+            .checked_add(i32::from(years))
+            .ok_or("year overflow")?;
+        let automatic = self
+            .automatic_holidays
+            .iter()
+            .map(|&kind| Holiday::automatic(kind, (series.start().year(), end)))
+            .collect::<Result<Vec<_>>>()?;
+        let mut seen = Vec::new();
+        for h in self.holidays.iter().chain(&automatic) {
+            if seen.contains(&h.kind) {
                 return Err("duplicate holiday calendar".into());
             }
+            seen.push(h.kind);
             cols.push(h.column(series.start(), series.len(), years)?);
         }
         if !cols.is_empty() {
+            let observed: Vec<_> = series
+                .values()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, v)| v.is_finite().then_some(i))
+                .collect();
+            let x = nalgebra::DMatrix::from_fn(observed.len(), cols.len(), |i, j| {
+                cols[j].values()[observed[i]]
+            });
+            let sv = x
+                .clone()
+                .try_svd(false, false, f64::EPSILON, 1000)
+                .ok_or("holiday SVD did not converge")?
+                .singular_values;
+            if sv.len() < cols.len() || sv.min() <= inference::tolerance(&x, sv.max()) {
+                return Err("rank deficient observed holiday design".into());
+            }
             reg = reg.with_user_regressors(&cols);
         }
         let spec = match self.method {

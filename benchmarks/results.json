@@ -1,100 +1,185 @@
 {
+  "measured_utc": "2026-12-31T04:47:03.088467+00:00",
+  "host": {
+    "platform": "macOS-27.3.1-arm64-arm-64bit",
+    "logical_cpus": 18,
+    "cpu": "Apple M5 Max",
+    "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "cflags": "-std=c11 -Wall -Wextra -Werror -O3 -mcpu=native",
+    "rustflags": "-C target-cpu=native",
+    "python": "3.12.14",
+    "numpy": "2.6.0",
+    "scipy": "1.18.1",
+    "statsmodels": "0.15.0",
+    "Rscript": null,
+    "memory_bytes": 38654705664
+  },
+  "inputs_sha256": {
+    "FEDFUNDS.csv": "7e5e2231b51b81124cf04ec3b8bb9c0fa789fa61a18d0de72560683ab8c02849",
+    "ff49_daily_2000_2026.csv.gz": "7669d89f280866be3adf11494b3d513ef830010a17d441eb26cf6433fa458817",
+    "ff49_daily_2000_2026.csv": "b33bf9a4eca813beae2462d85c132370d05588fb1cd495fec8c0e0e8a5021951"
+  },
+  "panel_f64_le_sha256": "19d5268ca302f01f4d1df0336a6c1cd285b27bcc604bf0545dab72eff1e38e1a",
+  "kernel": "single-thread additive STL, local linear, no jumps",
+  "period": 5,
+  "seasonal": 7,
+  "trend": 11,
+  "low_pass": 7,
+  "inner": 5,
+  "outer": 0,
+  "series": 49,
+  "sessions": 6748,
+  "observations": 330652,
+  "components": [
+    "seasonal",
+    "trend",
+    "remainder"
+  ],
+  "warmups": 2,
+  "repetitions": 9,
+  "absolute_tolerance": 1e-10,
+  "runs": {
+    "Rust": {
+      "ns": [
+        4014000,
+        3882459,
+        3634916,
+        3513375,
+        3474209,
+        3512667,
+        3473584,
+        3465833,
+        3510042
+      ],
+      "median_ms": 3.512667,
+      "speedup_rust": 1.0,
+      "component_sums": [
+        -0.7882985891420383,
+        155.73623054048178,
+        -0.3874319513397418
+      ],
+      "output_sha256": "732f26ba6af09440fd7dd5f8ba4dd8fb7d3fb897f39ac265d9639dead5f0aa6a",
+      "max_abs_sum_diff": 0.0,
+      "max_abs_diff": 0.0,
+      "reconstruction": 2.7755575615628914e-17
+    },
+    "Clang C": {
+      "ns": [
+        4765000,
+        4626000,
+        4488000,
+        4438000,
+        4435000,
+        4463000,
+        4481000,
+        4441000,
+        4462000
+      ],
+      "median_ms": 4.463,
+      "speedup_rust": 1.2705445748202149,
+      "component_sums": [
+        -0.7882985891420691,
+        155.73623054048178,
+        -0.38743195133972685
+      ],
+      "output_sha256": "7a6ec1a7ddc7b1070ef63fd27433323be3935b2008a9ced6bac378e3b5117f52",
+      "max_abs_sum_diff": 3.0753177782116836e-14,
+      "max_abs_diff": 6.765421556309548e-15,
+      "reconstruction": 2.7755575615628914e-17
+    },
+    "Python statsmodels": {
+      "ns": [
+        417301916,
+        417029791,
+        430882000,
+        451795416,
+        452543750,
+        451839500,
+        467822708,
+        478581542,
+        479679500
+      ],
+      "median_ms": 451.8395,
+      "speedup_rust": 128.6314643545773,
+      "component_sums": [
+        -0.788298589142201,
+        155.73623054048193,
+        -0.3874319513397291
+      ],
+      "output_sha256": "d4bb996cef9229e8905106a7e28fa3439e960a84eff0d749ba608b0aab23a20e",
+      "max_abs_sum_diff": 1.6264767310758543e-13,
+      "max_abs_diff": 7.16093850883226e-15,
+      "reconstruction": 2.7755575615628914e-17
+    }
+  },
+  "fedfunds": {
+    "months": 869,
+    "first": "1954-07-01",
+    "last": "2026-11-01",
+    "mean": 4.592232451093211,
+    "minimum": 0.05,
+    "min_date": "2020-04-01",
+    "maximum": 19.1,
+    "max_date": "1981-06-01",
+    "last_rate": 3.88,
+    "last_robust_adjusted": 3.592940571887827,
+    "robust_stl_max_abs_diff": 1.2496670365180762e-12,
+    "standard_error_max_abs_diff": {
+      "classical": 1.4988010832439613e-15,
+      "hc0": 1.609823385706477e-15,
+      "hc1": 1.609823385706477e-15,
+      "hc2": 1.6653345369377348e-15,
+      "hc3": 1.7208456881689926e-15,
+      "hac:12": 2.7200464103316335e-15,
+      "crv1": 2.4980018054066022e-15,
+      "crv2": 2.3869795029440866e-15,
+      "crv3": 2.4424906541753444e-15
+    },
+    "aliased_regression_max_abs_diff": {
+      "crv2": 2.5673907444456745e-15,
+      "crv3": 2.5673907444456745e-15
+    }
+  },
+  "fit_sample": "1966-12 through 2026-11, automatic, no calendar",
   "rust_fits": {
     "X11": {
       "ns": [
-        9693083,
-        9805416,
-        9823416,
-        9735208,
-        9723042,
-        9686791,
-        9743916,
-        9713875,
-        9721583
+        1814307250,
+        1757193833,
+        1812937083,
+        1858459917,
+        1815472167,
+        1810232334,
+        1821246125,
+        1784967416,
+        1791119459
       ],
-      "adjusted_sum": 40325.49583832214,
-      "median_ns": 9723042
+      "adjusted_sum": 3553.671007431879,
+      "last_adjusted": 3.8833786763916605,
+      "outliers": 25,
+      "warnings": 1,
+      "q": 0.6181936045145373,
+      "median_ms": 1812.937083
     },
     "Seats": {
       "ns": [
-        9736709,
-        9736208,
-        9724167,
-        9875333,
-        9857291,
-        9853042,
-        9773417,
-        9705459,
-        9723125
+        1704253708,
+        1712911875,
+        1693711042,
+        1851085459,
+        1813138083,
+        1781281292,
+        1773042667,
+        1816654666,
+        1742228375
       ],
-      "adjusted_sum": 40324.81105111565,
-      "median_ns": 9736709
+      "adjusted_sum": 3555.1600000000003,
+      "last_adjusted": 3.88,
+      "outliers": 25,
+      "warnings": 0,
+      "q": null,
+      "median_ms": 1773.042667
     }
-  },
-  "kernel": "QS and chi-square(2) survival",
-  "rows": 8192,
-  "length": 128,
-  "unique_windows": 16,
-  "warmups": 3,
-  "runs": {
-    "rust": {
-      "ns": [
-        498917,
-        497875,
-        505875,
-        500916,
-        501167,
-        501542,
-        501666,
-        500125,
-        501709
-      ],
-      "median_ns": 501167,
-      "qs_sum": 1389419.841268424,
-      "qs_sha256": "58d12442bf6a917c388cfef7c6f6e09bc3b276418bd566fef285c35a89e7f980",
-      "speedup_rust": 1.0
-    },
-    "clang": {
-      "ns": [
-        1088000,
-        1088000,
-        1086000,
-        1085000,
-        1092000,
-        1084000,
-        1084000,
-        1083000,
-        1087000
-      ],
-      "median_ns": 1086000,
-      "qs_sum": 1389419.841268424,
-      "qs_sha256": "58d12442bf6a917c388cfef7c6f6e09bc3b276418bd566fef285c35a89e7f980",
-      "speedup_rust": 2.166942356539836
-    },
-    "numpy_scipy": {
-      "ns": [
-        987333,
-        986000,
-        987208,
-        979125,
-        996791,
-        993291,
-        986208,
-        997708,
-        984500
-      ],
-      "median_ns": 987208,
-      "qs_sum": 1389419.841268424,
-      "qs_sha256": "58d12442bf6a917c388cfef7c6f6e09bc3b276418bd566fef285c35a89e7f980",
-      "speedup_rust": 1.969818443752282
-    }
-  },
-  "host": "macOS-27.3.1-arm64-arm-64bit",
-  "cpu": "Apple M5 Max",
-  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
-  "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
-  "python": "3.12.14",
-  "numpy": "2.6.0",
-  "scipy": "1.18.1",
-  "input_sha256": "8c999fa9d67e1dff475b9d0d82996f06cc5b7a2598ab359814fbb1c2f4644afd"
+  }
 }

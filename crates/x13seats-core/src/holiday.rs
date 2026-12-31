@@ -1,4 +1,11 @@
 use super::*;
+use icu_calendar::{Date, Iso, cal::Hijri, types::Month};
+
+fn encode(date: Date<Iso>) -> u32 {
+    date.year().extended_year() as u32 * 10000
+        + u32::from(date.month().ordinal) * 100
+        + u32::from(date.day_of_month().0)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -34,6 +41,55 @@ fn days(y: i32, m: u8) -> u8 {
     }
 }
 impl Holiday {
+    /// Chinese month 1 day 1, or all of Ramadan under the Saudi Umm al-Qura
+    /// calendar. Supply explicit windows for other observance conventions.
+    pub fn automatic(kind: Kind, years: (i32, i32)) -> Result<Self> {
+        let (start, end) = years;
+        if start < 1900 || end > 2100 || end < start {
+            return Err("automatic holidays require years within 1900–2100".into());
+        }
+        let mut windows = Vec::new();
+        match kind {
+            Kind::ChineseNewYear => {
+                for year in start..=end {
+                    let day = encode(
+                        Date::try_new_chinese_traditional(year, Month::new(1), 1)?.to_calendar(Iso),
+                    );
+                    windows.push((day, day));
+                }
+            }
+            Kind::Ramadan => {
+                let cal = Hijri::new_umm_al_qura();
+                let first = Date::try_new_iso(start, 1, 1)?
+                    .to_calendar(cal)
+                    .year()
+                    .extended_year();
+                let last = Date::try_new_iso(end, 12, 31)?
+                    .to_calendar(cal)
+                    .year()
+                    .extended_year();
+                for year in first..=last {
+                    let begin = Date::try_new_hijri_with_calendar(year, 9, 1, cal)?;
+                    let finish =
+                        Date::try_new_hijri_with_calendar(year, 9, begin.days_in_month(), cal)?;
+                    if begin.to_calendar(Iso).year().extended_year() <= end
+                        && finish.to_calendar(Iso).year().extended_year() >= start
+                    {
+                        windows.push((
+                            encode(begin.to_calendar(Iso)),
+                            encode(finish.to_calendar(Iso)),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            kind,
+            years,
+            windows,
+        })
+    }
+
     /// Fraction of each event in the period, centered by season on observations only.
     pub fn column(&self, start: Period, n: usize, forecast_years: u8) -> Result<UserRegressor> {
         let s = start.frequency().periods_per_year() as usize;

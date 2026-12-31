@@ -1,11 +1,13 @@
+// Single-threaded, local-linear STL for the unweighted panel specification.
 #define _POSIX_C_SOURCE 200809L
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 
-enum { N = 128, B = 8192 };
-static double rows[B][N], output[B][2];
+enum { N = 6748, B = 49, P = 5, NS = 7, NL = 7, NT = 11 };
+static double input[B][N];
 
 static uint64_t nanos(void) {
     struct timespec t;
@@ -13,35 +15,97 @@ static uint64_t nanos(void) {
     return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-static void compute(const double *x, double *out) {
-    double mean = 0, energy = 0, a = 0, b = 0;
-    for (int i = 0; i < N; ++i) mean += x[i];
-    mean /= N;
-    for (int i = 0; i < N; ++i) {
-        double d = x[i] - mean;
-        energy += d * d;
-        if (i >= 12) a += d * (x[i-12] - mean);
-        if (i >= 24) b += d * (x[i-24] - mean);
+static double tricube(int distance, int h) {
+    double r = (double)distance / h;
+    double u = 1.0 - r*r*r;
+    return u*u*u;
+}
+
+// Boundary fits including the one-cycle extrapolations.
+static double endpoint(const double *x, int n, int stride, int span, int t) {
+    int left = t < span/2 ? 0 : n-span;
+    int h = t < span/2 ? span-1-t : t-left;
+    double w[NT], total = 0, mean = 0, var = 0, value = 0;
+    for (int i = 0; i < span; ++i) {
+        w[i] = tricube(abs(left+i-t), h);
+        total += w[i];
     }
-    double r = a / energy, s = fmax(0, b) / energy;
-    out[0] = a < 0 ? 0 : N*(N+2)*(r*r/(N-12) + s*s/(N-24));
-    out[1] = exp(-0.5*out[0]);
+    for (int i = 0; i < span; ++i) {
+        w[i] /= total;
+        mean += w[i]*(left+i+1);
+    }
+    for (int i = 0; i < span; ++i) {
+        double d = left+i+1-mean;
+        var += w[i]*d*d;
+    }
+    double slope = sqrt(var) > .001*(n-1) ? (t+1-mean)/var : 0;
+    for (int i = 0; i < span; ++i)
+        value += w[i]*(1+slope*(left+i+1-mean))*x[(left+i)*stride];
+    return value;
+}
+
+static void smooth(const double *restrict x, double *restrict y, int span, int stride) {
+    int half = span/2, pad = stride == 1 ? 0 : stride;
+    double w[NT], total = 0;
+    for (int j = 1; j < span-1; ++j) {
+        w[j] = tricube(abs(j-half), half);
+        total += w[j];
+    }
+    for (int j = 1; j < span-1; ++j) w[j] /= total;
+    int margin = half*stride;
+    for (int i = margin; i < N-margin; ++i) y[pad+i] = w[half]*x[i];
+    for (int j = 1; j < half; ++j) {
+        double c = w[j];
+        int lag = (half-j)*stride;
+        for (int i = margin; i < N-margin; ++i)
+            y[pad+i] += c*(x[i-lag]+x[i+lag]);
+    }
+    for (int k = 0; k < stride; ++k) {
+        int n = (N-k+stride-1)/stride;
+        for (int t = pad ? -1 : 0; t < half; ++t) {
+            int r = n-1-t;
+            y[pad+k+t*stride] = endpoint(x+k,n,stride,span,t);
+            y[pad+k+r*stride] = endpoint(x+k,n,stride,span,r);
+        }
+    }
+}
+
+static void fit(const double *restrict x, double out[3][N]) {
+    double *season = out[0], *trend = out[1], *work = out[2];
+    double ext[N+2*P], a[N];
+    for (int i = 0; i < N; ++i) trend[i] = 0;
+    for (int step = 0; step < 5; ++step) {
+        for (int i = 0; i < N; ++i) work[i] = x[i]-trend[i];
+        smooth(work,ext,NS,P);
+        // Combined P x P x 3 moving average.
+        for (int i = 0; i < N; ++i) {
+            double total = ext[i]+ext[i+2*P]+(3*P-2)*ext[i+P];
+            for (int j = 1; j < P; ++j)
+                total += (3*j)*(ext[i+j]+ext[i+2*P-j]);
+            a[i] = total/(3*P*P);
+        }
+        smooth(a,work,NL,1);
+        for (int i = 0; i < N; ++i) {
+            season[i] = ext[P+i]-work[i];
+            work[i] = x[i]-season[i];
+        }
+        smooth(work,trend,NT,1);
+    }
+    for (int i = 0; i < N; ++i) work[i] -= trend[i];
 }
 
 int main(void) {
-    double x[144];
-    for (int i = 0; i < 144; ++i) if (scanf("%lf", &x[i]) != 1) return 1;
-    for (int i = 0; i < B; ++i)
-        for (int j = 0; j < N; ++j) {
-            int k = i%16+j;
-            rows[i][j] = x[k+1]-x[k];
-        }
-    for (int run = 0; run < 12; ++run) {
+    if (fread(input,sizeof input,1,stdin)!=1) return 1;
+    for (int i = 0; i < 11; ++i) {
         uint64_t t = nanos();
-        for (int i = 0; i < B; ++i) compute(rows[i], output[i]);
-        __asm__ volatile("" : : "r"(output) : "memory");
-        uint64_t elapsed = nanos()-t;
-        if (run >= 3) printf("%llu\n", (unsigned long long)elapsed);
+        double (*out)[3][N] = malloc(B*sizeof *out);
+        if (!out) return 1;
+        for (int j = 0; j < B; ++j) fit(input[j],out[j]);
+        __asm__ volatile("" : : "r"(out) : "memory");
+        uint64_t ns = nanos()-t;
+        if (i >= 2 && fwrite(&ns,sizeof ns,1,stdout)!=1) return 1;
+        if (i == 10 && fwrite(out,sizeof *out,B,stdout)!=B) return 1;
+        free(out);
     }
-    for (int i = 0; i < B; ++i) printf("%.17e %.17e\n", output[i][0], output[i][1]);
+    return 0;
 }

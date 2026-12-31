@@ -1,68 +1,83 @@
 # x13seats-rs
 
-Monthly and quarterly seasonal adjustment in Rust. Fit observations in memory, inspect model diagnostics, and measure how seasonal adjustments change as observations arrive. No Fortran runtime, temporary specification files or subprocesses in the library.
+Seasonally adjust monthly and quarterly series in Rust with regARIMA plus X-11 or SEATS, or use additive STL for equally spaced observations. Inspect diagnostics, compare overlapping spans and measure revisions as new observations arrive. The library runs in process without a Fortran runtime.
 
 ## Run
 
-Build with stable Rust. Supply one finite observation per line in chronological order, without a header. Arguments after the method are frequency, start year and one-based month or quarter. CSV goes to stdout and diagnostics to stderr.
-
 ```sh
-cargo build --release --bin x13seats
+cargo build --release --locked --bin x13seats
+target/release/x13seats stl 12 1954 7 --robust --input data/FEDFUNDS.csv FEDFUNDS --date observation_date
+target/release/x13seats means 12 1954 7 --se hac:12 --input data/FEDFUNDS.csv FEDFUNDS --date observation_date
 target/release/x13seats x11 12 1949 1 < benchmarks/air.csv
-target/release/x13seats seats 12 1949 1 < benchmarks/air.csv
+target/release/x13seats seats 12 1949 1 --airline < benchmarks/air.csv
 target/release/x13seats x11 12 1949 1 spans 9 4 < benchmarks/air.csv
 target/release/x13seats x11 12 1949 1 history 132 12 < benchmarks/air.csv
 ```
 
-Use `cargo add x13seats-core --git https://github.com/deluair/x13seats-rs` in a Rust project.
+Arguments after the method are frequency (12 or 4), start year and one-based month or quarter. Output is CSV on stdout with diagnostics on stderr. Supply whitespace-delimited numbers on stdin or use `--input FILE COLUMN` with a headered CSV or a JSON array of records. For example, the first FEDFUNDS record is `{"observation_date":"1954-07-01","FEDFUNDS":0.80}`. Use `--date COLUMN` to require consecutive ISO first-of-period dates. Otherwise row order defines time.
+
+Empty CSV cells, `NA`, `N/A`, `.`, `NaN` and JSON nulls retain their time slots. X-11 and SEATS estimate gaps using missing-value regressors. Every season needs observed data. STL requires complete data unless `--interpolate` is supplied for bounded linear interpolation. Interpolation uses future values. The means regression requires complete data. Infinity is invalid.
 
 ```rust
-use x13seats_core::{Method, Period, Plan, Result, Series};
+use x13seats_core::{Method, Period, Plan, Result, Series, Stl, read_column};
 
-fn adjusted(values: &[f64]) -> Result<Vec<f64>> {
-    let input = Series::new(Period::monthly(1949, 1)?, values);
-    let fit = Plan::new(Method::Seats).fit(input)?;
-    for warning in fit.warnings() {
-        eprintln!("{warning:?}");
-    }
-    Ok(fit.seasonally_adjusted().values().to_vec())
+fn main() -> Result<()> {
+    let start = Period::monthly(1954, 7)?;
+    let y = read_column("data/FEDFUNDS.csv", "FEDFUNDS", Some("observation_date"), start)?;
+    let components = Stl::new(12, true).fit(&y)?;
+    let mut plan = Plan::new(Method::X11);
+    plan.trading_days = false;
+    plan.easter_days = None;
+    let fit = plan.fit(Series::new(start, &y))?;
+    println!("{:?} {:?}", components.trend.last(), fit.warnings());
+    Ok(())
 }
 ```
 
-## Statistical specification
+## Empirical results
 
-The pinned [x13 engine](https://docs.rs/x13/0.1.0/x13/) supplies regARIMA, automatic outlier search, X-11, SEATS and quality measures. The workspace adds calendar windows, a reusable fitting plan, QS, sliding spans and revision analysis. The core re-exports `x13` for explicit models and filter choices.
+[Input manifest and source checks](data/MANIFEST.md) · [Raw timings, host, checksums and numerical comparisons](benchmarks/results.json)
 
-- **Preprocessing.** Fit `g(y) = Xβ + z` with seasonal ARIMA errors `z`. Select orders and identity or log transform automatically. The default flow calendar includes six weekday contrasts, leap-year treatment and an eight-day Easter window. These terms are requested explicitly. Use `--no-calendar` to omit them.
-- **Interventions.** The engine applies X-13's forward testing and backward deletion procedure for additive outliers, level shifts and temporary changes. At offset k from the event, the regressors are a pulse at zero, a step for k ≥ 0 and a geometric decay for k ≥ 0. This is the X-13 variant of joint outlier and model estimation.
-- **Decomposition.** X-11 uses seasonal moving averages and Henderson trend filters with asymmetric endpoint weights. Its quality report includes M1–M11, Q and Q excluding M2 where defined. SEATS derives canonical component spectra and applies Wiener–Kolmogorov filters using Burman–Wilson recursions. The ideal gain for a component is its spectrum divided by the aggregate spectrum.
-- **[QS](https://jdemetradocumentation.github.io/JDemetra-documentation/pages/theory/Tests_autocorrelation.html).** For demeaned stationary observations and period s, compute `n(n+2) Σ max(0,r[k])²/(n-k)` at k = s and 2s, returning zero if r[s] is negative. The two-degree chi-square upper tail is `exp(-QS/2)`. The CLI tests model residuals and first differences of adjusted levels. Insufficient length or zero variance gives no statistic.
-- **Stability.** `spans 9 4` refits four nine-year windows shifted a year at a time. It reports max minus min across overlapping estimates for adjusted levels, seasonal components and first differences. Seasonal ranges are blank across incompatible transforms. `history 132 12` refits each prefix starting at 132 observations and reports full-sample minus vintage estimates for its last 12 periods. These revisions isolate extension and re-estimation effects with fixed source observations.
+The [Federal Reserve's monthly effective federal funds rate](https://fred.stlouisfed.org/series/FEDFUNDS) is an average of daily rates. The STL figures use July 1954 through November 2026. X-11 and SEATS use December 1966 through November 2026 with automatic orders, transformation and outlier detection, omitting flow calendar effects. X-11 warned that the original series lacked seasonal spectral peaks. The last SEATS adjustment equals the reported rate. These fits illustrate the effect of the method and sample choice. They do not establish a seasonal pattern in policy rates.
 
-### Local holidays
+<!-- measurements -->
+| FEDFUNDS, monthly | Result |
+|---|---:|
+| Mean of 869 observations | 4.592232% |
+| Minimum, first reached 2020-04 | 0.05% |
+| Maximum, first reached 1981-06 | 19.10% |
+| Observed, 2026-11 | 3.88% |
+| Robust STL adjusted, 2026-11 | 3.592941% |
 
-Pass `--ramadan FILE` and/or `--cny FILE`. Each file starts with inclusive coverage years as `YYYY,YYYY`, followed by one inclusive Gregorian window per row as `YYYYMMDD,YYYYMMDD`. Supply ordered, disjoint windows covering every year through the forecast extension (one year for X-11, three for SEATS). Include events crossing the sample boundary. The caller determines local observance dates and the economic exposure window.
+| Rust, last 720 months | Median ms | Outliers | Warnings | Last adjusted rate | Q |
+|---|---:|---:|---:|---:|---:|
+| X-11 | 1812.937083 | 25 | 1 | 3.883379% | 0.618194 |
+| SEATS | 1773.042667 | 25 | 0 | 3.880000% | n/a |
 
-Each event contributes its fraction of days in each period. The column is centered separately by month or quarter using the observed span, including when projecting into forecasts. A holiday confined to the same quarter every year has no separately identifiable quarterly effect and is rejected.
+| Full STL panel | Median ms | Time / Rust | Max absolute error vs Rust | Max component sum error |
+|---|---:|---:|---:|---:|
+| Rust | 3.512667 | 1.00× | 0 | 0 |
+| Clang C | 4.463000 | 1.27× | 6.765e-15 | 3.075e-14 |
+| Python statsmodels | 451.839500 | 128.63× | 7.161e-15 | 1.626e-13 |
+<!-- /measurements -->
 
-## Performance
+The speed ratios cover **one full nonrobust STL decomposition per industry**, using all 49 [value-weighted industry portfolios](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/Data_Library/det_49_ind_port.html) across 6,748 trading sessions. The 330,652 inputs are decimal returns. A five-session period measures an observation cycle. Exchange holidays interrupt weekday alignment. No series is tiled or resampled.
 
-[Recorded results and checksums](benchmarks/results.json) on Apple M5 Max, rustc 1.98.1 and Apple Clang 21.0.0. Each median uses nine timed calls after three warmups. Input preparation, process launch and output formatting are excluded.
+Each implementation uses local linear fits at every point, seasonal/trend/low-pass spans of 7/11/7 and five inner iterations. The single-threaded timings include fitting and allocating outputs, with input parsing, process launch and serialization outside the clock. Medians use nine runs after two warmups on the same Apple M5 Max. Rust uses release LTO and native CPU targeting. C uses Clang `-O3 -mcpu=native`. Python calls compiled [statsmodels STL](https://www.statsmodels.org/stable/generated/statsmodels.tsa.seasonal.STL.html). Rscript was absent from PATH.
 
-| QS and survival probability, 8,192 rows × 128 differences | Median (ms) | Time / Rust |
-|---|---:|---:|
-| Rust, release LTO | 0.501167 | 1.00× |
-| Clang -O3, contraction disabled | 1.086000 | 2.17× |
-| NumPy 2.6.0 and SciPy 1.18.1 | 0.987208 | 1.97× |
+The comparison checks every seasonal, trend and remainder value, their component sums and reconstruction at absolute tolerance `1e-10`. A separate untimed FEDFUNDS comparison checks robust STL, including the final bisquare weights. X-11 and SEATS timings are Rust only. No EViews, Census or standalone TRAMO equivalence is claimed.
 
-The workload repeats 16 overlapping windows of first differences from [R AirPassengers](https://raw.githubusercontent.com/wch/r-source/trunk/src/library/datasets/data/AirPassengers.R) 512 times. Rust uses eight independent accumulation lanes without heap allocation in QS. All three implementations agree exactly on every QS value. Survival probabilities are checked to relative tolerance 1e-12.
+## Methods and limits
 
-For one complete 144-month series, Rust median fit times were **9.723042 ms** for X-11 and **9.736709 ms** for SEATS, including automatic preprocessing. The cross-language speed ratios apply only to QS.
+- **STL** alternates detrending, smoothing each seasonal subseries with a one-cycle extension at each end, low-pass filtering and trend estimation. The low-pass filter applies two period-length averages, a three-point average and LOESS. Use `--seasonal N` for an odd span of at least three. `--robust` uses two inner iterations and 15 rounds of bisquare reweighting. The Rust API also accepts custom trend and low-pass spans and iteration counts. At least two complete cycles are required.
+- **RegARIMA** uses the pinned [x13 engine](https://docs.rs/x13/0.1.0/x13/guide/coverage/index.html) for Automdl, identity/log selection, iterative forward and backward selection of additive outliers, level shifts and temporary changes, and model-based coefficient standard errors. `--airline` fixes orders at (0,1,1)(0,1,1). Model selection follows X-13 defaults. There is no separate TRAMO order search.
+- **Calendar effects** default to six weekday contrasts, leap-year treatment and eight-day Easter. `--no-calendar` disables these. Add `--ramadan auto` for the full Saudi Umm al-Qura month or `--cny auto` for day one of Chinese month one. These [ICU4X](https://docs.rs/icu_calendar/2.4.0/icu_calendar/) conventions cover 1900–2100 including forecasts. Local and future observance may differ. Replace `auto` with a file for local dates. Start with inclusive coverage years `YYYY,YYYY`, then one ordered, disjoint, inclusive `YYYYMMDD,YYYYMMDD` window per row, covering each year through the forecast horizon. Each window spans at most three calendar months. Event fractions are centered by season using the sample and extended with the same means. The observed holiday block must have full SVD rank. A holiday confined to one quarter every year cannot identify a quarterly effect.
+- **X-11** runs the B/C/D cascade with Henderson trends and the engine's asymmetric endpoint corrections. Forecasts extend the series by one year. M1–M11, Q and Q excluding M2 appear where defined. **SEATS** uses canonical Wiener–Kolmogorov extraction with three years of forecasts. The engine caps SEATS at 780 observations. The latest 360 FEDFUNDS months with automatic orders and no calendar failed canonical decomposition. Unsupported or inadmissible fits return errors without silently changing models.
+- **Inference** uses `means --se classical|hc0|hc1|hc2|hc3|hac:L|crv1|crv2|crv3|bootstrap` for a separate OLS regression of levels on seasonal indicators. HAC uses Bartlett weights through lag L. Calendar-year clusters use the CR1S finite-sample adjustment, identity-target CR2 or inverse cluster leverage with (G−1)/G scaling for CR3. The residual bootstrap uses 999 independent draws with seed 13 and assumes exchangeable errors. The library's `regress` accepts general columns, cluster IDs and bootstrap parameters. It returns the SVD minimum-norm solution, rank and covariance. Aliased effects lack separate identification. These corrections do not change regARIMA likelihood inference.
+- **Diagnostics** include [QS](https://jdemetradocumentation.github.io/JDemetra-documentation/pages/theory/Tests_autocorrelation.html) on residuals and first differences of adjusted levels. `spans YEARS COUNT` compares annual shifts using max minus min across overlapping estimates. Seasonal ranges are omitted across incompatible transforms. `history INITIAL DEPTH` reports final minus vintage estimates for the last DEPTH observations of each prefix, using fixed source data.
 
-Run `scripts/verify.sh` with Cargo, rustfmt, Clippy, Clang, Git and uv to regenerate the measurements locally. No hosted workflows.
+## Local verification
 
-## Limits
+Run `./scripts/verify.sh` with stable Rust, rustfmt, Clippy, Clang and Python with NumPy, SciPy and statsmodels. Set `PYTHON` to the interpreter path if needed. The script checks formatting, lint, release tests, input hashes, numerical parity and recorded table consistency. Use `./scripts/verify.sh --record` to replace the timing snapshot and regenerate the tables. No hosted CI.
 
-The automatic plan requires consecutive finite observations. SEATS can reject unsupported model orders or inadmissible decompositions. Inspect warnings before using results. Both monthly examples flag residual seasonal spectral peaks. The tests check component identities, outlier detection, calendars, QS and vintage alignment. They do not establish full equivalence to Census X-13 or TRAMO-SEATS across production series.
-
-MIT license. The [x13 dependency](https://github.com/waingro95/x13-rs) is independently maintained and dual-licensed under MIT or Apache-2.0.
+MIT for repository code. See the [data manifest](data/MANIFEST.md) for data attribution.
