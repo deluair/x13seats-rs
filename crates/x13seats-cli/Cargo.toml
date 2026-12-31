@@ -1,0 +1,17 @@
+[package]
+name = "x13seats-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+x13seats-core = { path = "../x13seats-core" }
+
+[[bin]]
+name = "x13seats"
+path = "src/main.rs"
+
+[[bin]]
+name = "bench"
+path = "../../benchmarks/bench.rs"
